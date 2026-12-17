@@ -13,8 +13,20 @@ public class ExternalServiceDtos {
     public record UserInfo(
         Long userId,
         boolean exists,
-        boolean blocked
-    ) {}
+        boolean blocked,
+        String firstName,
+        String lastName,
+        String email
+    ) {
+        // Ancien constructeur conservé pour compatibilité
+        public UserInfo(
+            Long userId,
+            boolean exists,
+            boolean blocked
+        ) {
+            this(userId, exists, blocked, null, null, null);
+        }
+    }
 
     // Requête envoyée au Event Service (M2)
     public record ReservationRequest(

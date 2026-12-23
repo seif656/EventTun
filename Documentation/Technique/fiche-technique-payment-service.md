@@ -67,11 +67,11 @@ Fichier : `Documentation/Diagrams/classes-payment.png`
 
 MySQL est choisi pour la cohérence transactionnelle entre un paiement et son remboursement. Les contraintes d'unicité empêchent la création de doublons au niveau de la base ; la gestion des requêtes répétées (renvoyer le résultat existant) sera assurée par la logique du service.
 
-Validation 1 : le service démarre sur **H2 en mémoire** ; la configuration MySQL est préparée en commentaire dans `application.properties`.
+Le service tourne sur **MySQL `payments_db`** (créée automatiquement grâce à `createDatabaseIfNotExist=true`, tables générées par JPA). Les tests utilisent une base **H2 en mémoire** séparée (`src/test/resources/application.properties`), pour tourner sans MySQL.
 
 ## 8. Technologies
 
-Java 17, Spring Boot 3.5, Spring Web, Spring Data JPA, Bean Validation, Spring Boot Actuator, springdoc-openapi (Swagger UI), H2, MySQL Connector/J, Maven.
+Java 17, Spring Boot 3.5, Spring Web, Spring Data JPA, Bean Validation, Spring Boot Actuator, springdoc-openapi (Swagger UI), Spring Cloud Netflix Eureka Client, MySQL Connector/J, H2 (tests), JUnit 5 + MockMvc, Maven.
 
 ## 9. Architecture interne du code
 
@@ -80,7 +80,9 @@ com.eventtun.payment
 ├── PaymentServiceApplication.java     point d'entrée Spring Boot
 ├── config/OpenApiConfig.java          informations Swagger
 ├── controller/PaymentController.java  endpoints REST /api/payments
-├── service/PaymentService.java        règles métier
+├── service/PaymentService.java        règles métier (paiement, idempotence, remboursement)
+├── service/PaymentSimulator.java      simulation de la banque (plafond 500)
+├── service/OperationResult.java       créé (201) ou rejeu (200)
 ├── repository/                        PaymentRepository, RefundRepository (JPA)
 ├── entity/                            Payment, Refund + énumérations
 └── dto/                               PaymentRequest, RefundRequest (validation)
@@ -171,21 +173,27 @@ Contrat généré par springdoc-openapi à partir des annotations du controller 
 
 Les cinq opérations y figurent avec leurs codes de réponse.
 
-## 15. Scénarios de tests prévus (résultats réels seulement après implémentation)
+## 15. Scénarios de tests (réalisés)
 
-| Scénario | Requête | Résultat attendu |
-|---|---|---|
-| Paiement accepté | `POST /api/payments` {orderId: 42, amount: 90.00} | 201, status `SUCCESS` |
-| Rejeu identique | Même requête une seconde fois | 200, même paiement, pas de second débit |
-| Paiement refusé | `POST /api/payments` (simulation de refus) | 409, paiement enregistré `FAILED` |
-| Montant différent | `POST /api/payments` {orderId: 42, amount: 50.00} | 409 |
-| Remboursement | `POST /api/payments/7/refunds` {amount: 90.00} | 201, paiement `REFUNDED` |
-| Remboursement excessif | `POST /api/payments/7/refunds` {amount: 200.00} | 400 |
-| Paiement inexistant | `GET /api/payments/999` | 404 |
+Tests d'intégration automatisés (`PaymentApiTests`, JUnit 5 + MockMvc, base H2) : **10/10 réussis** (`mvn test`).
+
+| Scénario | Requête | Résultat | État |
+|---|---|---|---|
+| Paiement accepté | `POST /api/payments` {orderId, amount: 90.00} | 201, status `SUCCESS`, en-tête `Location` | ✅ |
+| Rejeu identique | Même requête une seconde fois | 200, même paiement, pas de second débit | ✅ |
+| Paiement refusé | `POST /api/payments` {amount: 800.00} (> 500) | 409, paiement enregistré `FAILED` | ✅ |
+| Montant différent | Même orderId, amount: 50.00 | 409 | ✅ |
+| Remboursement | `POST /api/payments/{id}/refunds` {amount: 90.00} | 201, `COMPLETED`, paiement `REFUNDED` ; rejeu → 200 | ✅ |
+| Remboursement excessif | {amount: 200.00} | 400 | ✅ |
+| Remboursement d'un paiement refusé | paiement `FAILED` | 409 | ✅ |
+| Paiement inexistant | `GET /api/payments/999999` | 404 | ✅ |
+| Requête invalide | amount: -5 | 400 | ✅ |
+
+**Test de bout en bout** (Postman, via l'API Gateway sur le port 8090) : une commande Order de 100 DT a déclenché le paiement (`SUCCESS`), puis, l'émission des billets ayant échoué, la compensation de la Saga a appelé le remboursement. Résultat en base : paiement `REFUNDED` et remboursement « Échec de la Saga EventTun » (`COMPLETED`).
 
 ## 16. Limites et perspectives
 
 - Paiement simulé : pas d'intégration avec une passerelle bancaire réelle.
 - Version 1 : une seule tentative par commande, un seul remboursement total, pas de remboursement partiel.
-- État actuel : projet qui démarre, entités, repositories, endpoints GET et Swagger ; les endpoints POST renvoient 501.
-- Étapes suivantes : simulation du paiement et idempotence, passage à MySQL, enregistrement dans Eureka, configuration via Config Server, sécurisation JWT (Keycloak) derrière l'API Gateway, tests unitaires et d'intégration.
+- État actuel : les 5 endpoints sont développés et testés, avec simulation, idempotence, remboursement, MySQL et enregistrement dans Eureka. Le service est intégré avec Order Service.
+- Étapes suivantes : sécurisation JWT (Keycloak), conteneurisation Docker, publication d'événements asynchrones (`PaymentSucceeded`, `PaymentRefunded`) vers Notification.

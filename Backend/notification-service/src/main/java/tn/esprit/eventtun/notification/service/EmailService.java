@@ -24,6 +24,12 @@ public class EmailService {
         String customerName,
         String totalAmount) {
 
+        if (senderEmail == null || senderEmail.isBlank()) {
+            throw new IllegalStateException(
+                "MAIL_USERNAME is not configured"
+            );
+        }
+
         if (recipientEmail == null || recipientEmail.isBlank()) {
             throw new IllegalArgumentException(
                 "Recipient email is required"

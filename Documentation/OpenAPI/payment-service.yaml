@@ -1,0 +1,230 @@
+openapi: 3.1.0
+info:
+  title: EventTun - Payment Service API
+  description: "Paiements simulés et remboursements. Port 8084, base payments_db.\
+    \ Erreurs au format Problem Details (application/problem+json)."
+  version: v1
+servers:
+  - url: http://localhost:8084
+    description: Generated server url
+tags:
+  - name: Payments
+    description: Paiements simulés et remboursements (appelé uniquement par Order Service)
+paths:
+  /api/payments:
+    get:
+      tags:
+        - Payments
+      summary: Paiement d'une commande
+      description: "Utilisé par Order après un timeout, avant toute nouvelle tentative\
+        \ ou compensation. Liste vide si aucun paiement."
+      operationId: getByOrder
+      parameters:
+        - name: orderId
+          in: query
+          description: Identifiant de la commande
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Liste (0 ou 1 paiement)
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Payment"
+    post:
+      tags:
+        - Payments
+      summary: Effectuer un paiement simulé
+      description: "Montant <= 500 : accepté ; au-delà : refusé. Idempotent par orderId\
+        \ : une demande identique rejouée renvoie le résultat enregistré sans second\
+        \ débit."
+      operationId: pay
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentRequest"
+        required: true
+      responses:
+        "201":
+          description: Paiement accepté (SUCCESS) ; en-tête Location
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/Payment"
+        "200":
+          description: "Rejeu identique : paiement existant renvoyé"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/Payment"
+        "400":
+          description: Requête invalide
+        "409":
+          description: Paiement refusé (FAILED) ou même orderId avec un contenu différent
+  /api/payments/{id}/refunds:
+    get:
+      tags:
+        - Payments
+      summary: Consulter les remboursements d'un paiement
+      operationId: getRefunds
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Liste des remboursements
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Refund"
+        "404":
+          description: Paiement introuvable
+    post:
+      tags:
+        - Payments
+      summary: Demander un remboursement
+      description: Un seul remboursement par paiement réussi ; rejeu identique ->
+        remboursement existant.
+      operationId: refund
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefundRequest"
+        required: true
+      responses:
+        "201":
+          description: "Remboursement créé, paiement passé à REFUNDED"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/Refund"
+        "200":
+          description: "Rejeu identique : remboursement existant renvoyé"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/Refund"
+        "400":
+          description: Montant invalide ou supérieur au montant payé
+        "404":
+          description: Paiement introuvable
+        "409":
+          description: Paiement non remboursable (FAILED) ou déjà remboursé autrement
+  /api/payments/{id}:
+    get:
+      tags:
+        - Payments
+      summary: Consulter un paiement
+      operationId: getPayment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Paiement trouvé
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/Payment"
+        "404":
+          description: Paiement introuvable
+components:
+  schemas:
+    PaymentRequest:
+      type: object
+      properties:
+        orderId:
+          type: integer
+          format: int64
+        amount:
+          type: number
+        method:
+          type: string
+          enum:
+            - CARD
+            - MOBILE_WALLET
+      required:
+        - amount
+        - method
+        - orderId
+    Payment:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        orderId:
+          type: integer
+          format: int64
+        amount:
+          type: number
+        method:
+          type: string
+          enum:
+            - CARD
+            - MOBILE_WALLET
+        status:
+          type: string
+          enum:
+            - SUCCESS
+            - FAILED
+            - REFUNDED
+        createdAt:
+          type: string
+          format: date-time
+    RefundRequest:
+      type: object
+      properties:
+        amount:
+          type: number
+        reason:
+          type: string
+          maxLength: 255
+          minLength: 0
+      required:
+        - amount
+    Refund:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        paymentId:
+          type: integer
+          format: int64
+        amount:
+          type: number
+        reason:
+          type: string
+        status:
+          type: string
+          enum:
+            - COMPLETED
+            - FAILED
+        createdAt:
+          type: string
+          format: date-time

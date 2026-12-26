@@ -1,0 +1,37 @@
+name: eventtun-m2
+
+services:
+  event-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: events_db
+      MYSQL_USER: eventuser
+      MYSQL_PASSWORD: ${M2_MYSQL_PASSWORD:?required}
+      MYSQL_ROOT_PASSWORD: ${M2_MYSQL_ROOT_PASSWORD:?required}
+    volumes:
+      - event-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD $$MYSQL_DATABASE -e 'SELECT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  event-service:
+    build: .
+    image: eventtun/event-service:1.0
+    ports:
+      - "127.0.0.1:8082:8082"
+    environment:
+      DB_URL: jdbc:mysql://event-db:3306/events_db
+      DB_USERNAME: eventuser
+      DB_PASSWORD: ${M2_MYSQL_PASSWORD:?required}
+      EUREKA_CLIENT_ENABLED: "false"
+    depends_on:
+      event-db:
+        condition: service_healthy
+
+volumes:
+  event-data:
+    external: true
+    name: eventtun-m2-mysql-data

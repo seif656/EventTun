@@ -1,11 +1,10 @@
 
 package tn.esprit.eventtun.order_service.client;
 
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import org.springframework.web.server.ResponseStatusException;
 
 import feign.FeignException;
+
 import tn.esprit.eventtun.order_service.client.ExternalServiceDtos.UserInfo;
 
 @Component
@@ -19,6 +18,7 @@ public class UserClientAdapter implements UserClient {
 
     @Override
     public UserInfo getUser(Long userId) {
+
         try {
             UserFeignClient.UserServiceResponse user =
                 userFeignClient.getUser(userId);
@@ -27,15 +27,20 @@ public class UserClientAdapter implements UserClient {
                 return new UserInfo(userId, false, false);
             }
 
-            boolean blocked = "BLOCKED".equalsIgnoreCase(user.status());
+            boolean blocked =
+                "BLOCKED".equalsIgnoreCase(user.status());
 
             return new UserInfo(
                 user.id(),
                 true,
-                blocked
+                blocked,
+                user.firstName(),
+                user.lastName(),
+                user.email()
             );
 
         } catch (FeignException.NotFound exception) {
+
             return new UserInfo(userId, false, false);
         }
     }

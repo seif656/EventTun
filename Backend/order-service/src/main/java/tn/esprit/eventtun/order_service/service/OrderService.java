@@ -13,21 +13,30 @@ import tn.esprit.eventtun.order_service.client.ExternalServiceDtos.SeatReservati
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.math.BigDecimal;
 import java.util.List;
 
 @Service
 public class OrderService {
 
+    private static final Logger log =
+        LoggerFactory.getLogger(OrderService.class);
+
     private final OrderRepository orderRepository;
     private final OrderSagaService orderSagaService;
+    private final OrderEventPublisher orderEventPublisher;
 
     public OrderService(
         OrderRepository orderRepository,
-        OrderSagaService orderSagaService) {
+        OrderSagaService orderSagaService,
+        OrderEventPublisher orderEventPublisher) {
 
         this.orderRepository = orderRepository;
         this.orderSagaService = orderSagaService;
+        this.orderEventPublisher = orderEventPublisher;
     }
 
     // Convertir une entité Order en DTO
@@ -137,7 +146,29 @@ public class OrderService {
         // 6. Sauvegarder le résultat final
         Order updatedOrder = orderRepository.save(finalOrder);
 
-        // 7. Retourner également le message de la Saga
+        // 7. Publier l'événement RabbitMQ uniquement
+        // si la commande est confirmée.
+        if (updatedOrder.getStatus() == OrderStatus.CONFIRMED) {
+
+            try {
+                orderEventPublisher.publishOrderConfirmed(updatedOrder);
+
+                log.info(
+                    "OrderConfirmed event publié : orderId={}",
+                    updatedOrder.getId()
+                );
+
+            } catch (Exception exception) {
+
+                log.error(
+                    "Échec publication notification : orderId={}",
+                    updatedOrder.getId(),
+                    exception
+                );
+            }
+        }
+
+        // 8. Retourner le résultat de la Saga
         return toResponse(updatedOrder, sagaResult.message());
     }
 

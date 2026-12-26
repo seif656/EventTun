@@ -10,7 +10,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import tn.esprit.eventtun.order_service.client.ExternalServiceDtos.TicketInfo;
 import tn.esprit.eventtun.order_service.client.ExternalServiceDtos.TicketRequest;
 
-@FeignClient(name = "ticket-service")
+@FeignClient(
+    name = "ticket-service",
+    url = "${services.ticket.url}"
+)
 public interface TicketFeignClient {
 
     @PostMapping("/api/tickets")

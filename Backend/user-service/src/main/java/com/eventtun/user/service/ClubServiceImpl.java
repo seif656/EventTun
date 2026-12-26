@@ -1,6 +1,7 @@
 package com.eventtun.user.service;
 
 import com.eventtun.user.entity.*;
+import com.eventtun.user.config.ProfileAccess;
 import com.eventtun.user.repository.ClubRepository;
 import com.eventtun.user.repository.UserRepository;
 import org.springframework.http.HttpStatus;
@@ -17,7 +18,10 @@ public class ClubServiceImpl implements ClubService {
     private final ClubRepository clubs;
     private final UserRepository users;
 
-    public ClubServiceImpl(ClubRepository clubs, UserRepository users) {
+    private final ProfileAccess access;
+
+    public ClubServiceImpl(ClubRepository clubs, UserRepository users, ProfileAccess access) {
+        this.access = access;
         this.clubs = clubs;
         this.users = users;
     }
@@ -41,6 +45,7 @@ public class ClubServiceImpl implements ClubService {
     @Override
     public Club updateClub(Long id, Club input) {
         Club club = requireClub(id);
+        checkOwner(club.getOwnerId());
         checkOwner(input.getOwnerId());
         club.setName(input.getName());
         club.setDescription(input.getDescription());
@@ -50,7 +55,9 @@ public class ClubServiceImpl implements ClubService {
 
     @Override
     public void deleteClub(Long id) {
-        clubs.delete(requireClub(id));
+        Club club = requireClub(id);
+        checkOwner(club.getOwnerId());
+        clubs.delete(club);
         clubs.flush();
     }
 
@@ -62,6 +69,7 @@ public class ClubServiceImpl implements ClubService {
     private void checkOwner(Long ownerId) {
         User owner = users.findById(ownerId).orElseThrow(() ->
             new ResponseStatusException(HttpStatus.NOT_FOUND, "Club owner not found."));
+        access.requireOwner(owner);
         if (owner.getRole() != Role.ORGANIZER) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Club owner must have the ORGANIZER role.");
         }

@@ -16,7 +16,7 @@ Its main responsibilities are:
 
 User Service is responsible for business profiles, while
 authentication and identity management are handled by
-Keycloak in the target architecture.
+Keycloak.
 
 Passwords are not stored in the User Service database.
 
@@ -127,8 +127,7 @@ Supported account statuses:
 
 The email attribute has a uniqueness constraint.
 
-The keycloakSubject attribute is reserved for
-integration with the identity provider.
+The unique keycloakSubject links a profile to its Keycloak subject.
 
 ### Entity: Club
 
@@ -330,11 +329,11 @@ conflicts with existing unique data.
 Administrative functions such as listing users
 and blocking accounts require access control.
 
-Authentication and role-based authorization will
-be integrated using Keycloak.
-
-These security restrictions are part of the
-target design and are not yet enforced.
+Keycloak authenticates users. User Service validates bearer tokens and
+enforces STUDENT, ORGANIZER, CONTROLLER and ADMIN permissions. Self-service
+is bound to the JWT subject. Only administrators can list users, change
+status or transfer clubs. Organizers manage their own clubs. Order can
+look up one profile with an order-service client credentials token.
 
 ### External Identity Integration
 
@@ -357,7 +356,7 @@ authentication responsibilities.
 - Role and UserStatus enumerations.
 - UserRepository and ClubRepository.
 - UserService and ClubService interfaces.
-- UserController and ClubController skeletons.
+- UserController and ClubController endpoints.
 - MySQL application configuration and isolated H2 test configuration.
 - Eureka client configuration for user-service (live registry check pending).
 - Spring Boot Actuator configuration.
@@ -374,8 +373,7 @@ authentication responsibilities.
 
 - Integrate Club references with Event Service when available.
 - Coordinate club deletion with future event references.
-- Enforce access control when authentication is integrated.
-- Integrate authentication and authorization.
+- Verify shared Keycloak tokens and configure the Order Feign client.
 - Verify live Eureka registration with the shared discovery-service.
 - Implement interservice communications.
 - Execute functional and integration tests.

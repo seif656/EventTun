@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+@org.springframework.security.test.context.support.WithMockUser(roles = "ADMIN")
 @SpringBootTest
 @AutoConfigureMockMvc
 class ClubApiTests {
@@ -93,9 +94,9 @@ class ClubApiTests {
         long secondClub = create();
         String profile = mapper.writeValueAsString(java.util.Map.of(
             "firstName", "Club", "lastName", "Owner", "email", "organizer@example.com"));
-        // An omitted role defaults to STUDENT, so it must also be rejected.
+        // An omitted role preserves the current organizer role.
         mvc.perform(put("/api/users/" + ownerId).contentType(MediaType.APPLICATION_JSON).content(profile))
-            .andExpect(status().isConflict());
+            .andExpect(status().isOk());
         for (Role role : new Role[]{Role.STUDENT, Role.CONTROLLER, Role.ADMIN}) {
             String change = mapper.writeValueAsString(java.util.Map.of(
                 "firstName", "Club", "lastName", "Owner", "email", "organizer@example.com", "role", role.name()));
@@ -110,6 +111,7 @@ class ClubApiTests {
         long newOwner = owner(Role.ORGANIZER, "new-owner@example.com");
         mvc.perform(put("/api/clubs/" + clubId).contentType(MediaType.APPLICATION_JSON).content(input("Transferred", newOwner)))
             .andExpect(status().isOk());
+        profile = profile.replace("}", ",\"role\":\"STUDENT\"}");
         mvc.perform(put("/api/users/" + ownerId).contentType(MediaType.APPLICATION_JSON).content(profile))
             .andExpect(status().isConflict());
         mvc.perform(delete("/api/clubs/" + secondClub)).andExpect(status().isNoContent());

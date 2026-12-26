@@ -1,0 +1,53 @@
+name: eventtun-m1
+services:
+  user-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: users_db
+      MYSQL_USER: userapp
+      MYSQL_PASSWORD: ${M1_MYSQL_PASSWORD:?Set M1_MYSQL_PASSWORD}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - user-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h 127.0.0.1 -u "$$MYSQL_USER" users_db -e "SELECT 1"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: ["start-dev", "--import-realm"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${M1_KEYCLOAK_PASSWORD:?Set M1_KEYCLOAK_PASSWORD}
+      KC_HOSTNAME: http://localhost:8080
+      M1_ORDER_CLIENT_SECRET: ${M1_ORDER_CLIENT_SECRET:?Set M1_ORDER_CLIENT_SECRET}
+      M1_CLIENT_SECRET: ${M1_CLIENT_SECRET:?Set M1_CLIENT_SECRET}
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ./keycloak/eventtun-realm.json:/opt/keycloak/data/import/eventtun-realm.json:ro
+
+  user-service:
+    build: .
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      user-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    environment:
+      SPRING_PROFILES_ACTIVE: keycloak
+      DB_URL: jdbc:mysql://user-db:3306/users_db?allowPublicKeyRetrieval=true&sslMode=DISABLED
+      DB_USERNAME: userapp
+      DB_PASSWORD: ${M1_MYSQL_PASSWORD:?Set M1_MYSQL_PASSWORD}
+      KEYCLOAK_JWKS: http://keycloak:8080/realms/eventtun/protocol/openid-connect/certs
+      EUREKA_CLIENT_ENABLED: "false"
+
+volumes:
+  user-data:
+  keycloak-data:

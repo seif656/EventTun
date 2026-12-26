@@ -6,18 +6,16 @@ info:
   version: 1.0.0
   description: |
     REST API for managing user profiles and university clubs.
-    Authentication is handled separately by Keycloak
-    in the target architecture.
-    User and Club endpoints are implemented.
-    New profiles default to ACTIVE status and STUDENT role.
-    Email addresses are stored lowercase and must be unique ignoring case.
-    PUT replaces profile fields, defaults an omitted role to STUDENT, clears
-    an omitted keycloakSubject, and preserves status. Use PATCH to block or
-    reactivate a profile. User deletion is not supported.
-    Clubs support create, list, lookup, replacement and deletion. Club owners
-    must exist (404 otherwise) and have the ORGANIZER role (409 otherwise).
-    Club creation time is server-generated and preserved on update.
-    Authentication and authorization are not yet enforced.
+    Requires an EventTun Keycloak access token. STUDENT, CONTROLLER and
+    ORGANIZER can register, read and update their own profile and read clubs.
+    Subject and role come from the token. ORGANIZER manages only owned clubs.
+    ADMIN manages all profiles, account status, club owners and clubs.
+    The order-service client may only read a user by numeric ID.
+    Missing or invalid tokens return 401. Insufficient rights, blocked profiles
+    or conflicting roles return 403. New profiles are ACTIVE. User deletion
+    is unsupported. Owners must be existing organizers.
+security:
+  - bearerAuth: []
 
 servers:
   - url: http://localhost:8081
@@ -42,6 +40,10 @@ paths:
             schema:
               $ref: '#/components/schemas/UserInput'
       responses:
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Access denied
         '201':
           description: User created successfully
           headers:
@@ -65,6 +67,10 @@ paths:
       operationId: getAllUsers
       description: Intended for administrators.
       responses:
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Access denied
         '200':
           description: List of users
           content:
@@ -83,6 +89,10 @@ paths:
       summary: Get user by ID
       operationId: getUserById
       responses:
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Access denied
         '200':
           description: User found
           content:
@@ -96,9 +106,8 @@ paths:
       tags: [Users]
       summary: Update user profile
       description: |
-        Full profile replacement preserves account status. A user owning clubs
-        must retain ORGANIZER; otherwise returns 409. An omitted role defaults
-        to STUDENT, so club owners must explicitly include ORGANIZER.
+        Omitted role and identity remain unchanged. Only ADMIN can reassign
+        roles or identities. Club owners must remain organizers (409).
       operationId: updateUser
       requestBody:
         required: true
@@ -107,6 +116,10 @@ paths:
             schema:
               $ref: '#/components/schemas/UserInput'
       responses:
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Access denied
         '200':
           description: User updated
           content:
@@ -140,6 +153,10 @@ paths:
                   type: string
                   enum: [ACTIVE, BLOCKED]
       responses:
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Access denied
         '200':
           description: Status updated
           content:
@@ -163,6 +180,10 @@ paths:
             schema:
               $ref: '#/components/schemas/ClubInput'
       responses:
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Access denied
         '201':
           description: Club created
           headers:
@@ -187,6 +208,10 @@ paths:
       summary: List all clubs
       operationId: getAllClubs
       responses:
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Access denied
         '200':
           description: List of clubs
           content:
@@ -205,6 +230,10 @@ paths:
       summary: Get club by ID
       operationId: getClubById
       responses:
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Access denied
         '200':
           description: Club found
           content:
@@ -225,6 +254,10 @@ paths:
             schema:
               $ref: '#/components/schemas/ClubInput'
       responses:
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Access denied
         '200':
           description: Club updated
           content:
@@ -243,6 +276,10 @@ paths:
       summary: Delete a club
       operationId: deleteClub
       responses:
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Access denied
         '204':
           description: Club deleted; no response body
         '400':
@@ -252,6 +289,11 @@ paths:
 
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
 
   parameters:
     Id:

@@ -30,6 +30,7 @@
       "directAccessGrantsEnabled": true,
       "serviceAccountsEnabled": false,
       "defaultClientScopes": [
+        "basic",
         "roles",
         "profile",
         "email"

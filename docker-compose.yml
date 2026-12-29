@@ -1,0 +1,278 @@
+# EventTun - configuration d'integration globale avec Keycloak.
+# Les Dockerfiles de chaque service doivent exister avant le build.
+name: eventtun-global
+
+x-mysql: &mysql
+  image: mysql:8.4
+  healthcheck:
+    test: ["CMD-SHELL", "mysql -h 127.0.0.1 -u\"$$MYSQL_USER\" -p\"$$MYSQL_PASSWORD\" \"$$MYSQL_DATABASE\" -e 'SELECT 1'"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+    start_period: 30s
+
+x-mariadb: &mariadb
+  image: mariadb:11.4
+  healthcheck:
+    test: ["CMD-SHELL", "mariadb -h 127.0.0.1 -u\"$$MARIADB_USER\" -p\"$$MARIADB_PASSWORD\" \"$$MARIADB_DATABASE\" -e 'SELECT 1'"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+    start_period: 30s
+
+# Les services dont la configuration Eureka est en dur sont surcharges
+# par SPRING_APPLICATION_JSON, en conservant la casse de defaultZone.
+x-spring-discovery: &spring-discovery
+  EUREKA_URL: http://discovery-service:8761/eureka/
+  EUREKA_SERVER_URL: http://discovery-service:8761/eureka/
+  SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://discovery-service:8761/eureka/"}}}}'
+
+services:
+  discovery-service:
+    build: ./Backend/discovery-service
+    image: eventtun/discovery-service:1.0
+    ports:
+      - "127.0.0.1:8761:8761"
+
+  api-gateway:
+    build: ./Backend/api-gateway
+    image: eventtun/api-gateway:1.0
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      <<: *spring-discovery
+    depends_on:
+      discovery-service:
+        condition: service_started
+
+  user-db:
+    <<: *mysql
+    environment:
+      MYSQL_DATABASE: users_db
+      MYSQL_USER: userapp
+      MYSQL_PASSWORD: ${USER_DB_PASSWORD:?required}
+      MYSQL_ROOT_PASSWORD: ${SQL_ROOT_PASSWORD:?required}
+    volumes:
+      - user-data:/var/lib/mysql
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: ["start-dev", "--import-realm"]
+    ports:
+      - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8080}:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${M1_KEYCLOAK_PASSWORD:?required}
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_HOST_PORT:-8080}
+      M1_CLIENT_SECRET: ${M1_CLIENT_SECRET:?required}
+      M1_ORDER_CLIENT_SECRET: ${M1_ORDER_CLIENT_SECRET:?required}
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ./Backend/user-service/keycloak/eventtun-realm.json:/opt/keycloak/data/import/eventtun-realm.json:ro
+
+  user-service:
+    build: ./Backend/user-service
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      <<: *spring-discovery
+      SPRING_PROFILES_ACTIVE: keycloak
+      KEYCLOAK_ISSUER: http://localhost:${KEYCLOAK_HOST_PORT:-8080}/realms/eventtun
+      KEYCLOAK_JWKS: http://keycloak:8080/realms/eventtun/protocol/openid-connect/certs
+      DB_URL: jdbc:mysql://user-db:3306/users_db?allowPublicKeyRetrieval=true&sslMode=DISABLED
+      DB_USERNAME: userapp
+      DB_PASSWORD: ${USER_DB_PASSWORD:?required}
+    depends_on:
+      discovery-service:
+        condition: service_started
+      user-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+
+  event-db:
+    <<: *mysql
+    environment:
+      MYSQL_DATABASE: events_db
+      MYSQL_USER: eventuser
+      MYSQL_PASSWORD: ${EVENT_DB_PASSWORD:?required}
+      MYSQL_ROOT_PASSWORD: ${SQL_ROOT_PASSWORD:?required}
+    volumes:
+      - event-data:/var/lib/mysql
+
+  event-service:
+    build: ./Backend/event-service
+    image: eventtun/event-service:global-dev
+    ports:
+      - "127.0.0.1:8082:8082"
+    environment:
+      <<: *spring-discovery
+      DB_URL: jdbc:mysql://event-db:3306/events_db
+      DB_USERNAME: eventuser
+      DB_PASSWORD: ${EVENT_DB_PASSWORD:?required}
+      APP_ENV: development
+    depends_on:
+      discovery-service:
+        condition: service_started
+      event-db:
+        condition: service_healthy
+
+  order-db:
+    <<: *mariadb
+    environment:
+      MARIADB_DATABASE: orders_db
+      MARIADB_USER: orderapp
+      MARIADB_PASSWORD: ${ORDER_DB_PASSWORD:?required}
+      MARIADB_ROOT_PASSWORD: ${SQL_ROOT_PASSWORD:?required}
+    volumes:
+      - order-data:/var/lib/mysql
+
+  payment-db:
+    <<: *mysql
+    environment:
+      MYSQL_DATABASE: payments_db
+      MYSQL_USER: paymentapp
+      MYSQL_PASSWORD: ${PAYMENT_DB_PASSWORD:?required}
+      MYSQL_ROOT_PASSWORD: ${SQL_ROOT_PASSWORD:?required}
+    volumes:
+      - payment-data:/var/lib/mysql
+
+  payment-service:
+    build: ./Backend/payment-service
+    ports:
+      - "127.0.0.1:8084:8084"
+    environment:
+      <<: *spring-discovery
+      SPRING_DATASOURCE_URL: jdbc:mysql://payment-db:3306/payments_db?serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: paymentapp
+      SPRING_DATASOURCE_PASSWORD: ${PAYMENT_DB_PASSWORD:?required}
+    depends_on:
+      discovery-service:
+        condition: service_started
+      payment-db:
+        condition: service_healthy
+
+  ticket-db:
+    image: mongo:7.0
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: mongo_admin
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?required}
+      MONGO_TICKET_PASSWORD: ${TICKET_DB_PASSWORD:?required}
+    volumes:
+      - ticket-data:/data/db
+      - ./docker/mongo-init.js:/docker-entrypoint-initdb.d/10-ticket-user.js:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --username ticketapp --password \"$$MONGO_TICKET_PASSWORD\" --authenticationDatabase tickets_db tickets_db --eval 'quit(db.runCommand({ping:1}).ok === 1 ? 0 : 1)'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  ticket-service:
+    build: ./Backend/ticket-service
+    ports:
+      - "127.0.0.1:8085:8085"
+    environment:
+      <<: *spring-discovery
+      MONGODB_URI: mongodb://ticketapp:${TICKET_DB_PASSWORD:?required}@ticket-db:27017/tickets_db?authSource=tickets_db
+      MONGO_AUTO_INDEX: "true"
+    depends_on:
+      discovery-service:
+        condition: service_started
+      ticket-db:
+        condition: service_healthy
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: eventtun
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?required}
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+
+  order-service:
+    build:
+      context: ./Backend/order-service
+      dockerfile: orderDockerFile
+    ports:
+      - "127.0.0.1:8083:8083"
+    environment:
+      <<: *spring-discovery
+      SPRING_DATASOURCE_URL: jdbc:mariadb://order-db:3306/orders_db
+      SPRING_DATASOURCE_USERNAME: orderapp
+      SPRING_DATASOURCE_PASSWORD: ${ORDER_DB_PASSWORD:?required}
+      EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+      EUREKA_INSTANCE_HOSTNAME: order-service
+      SERVICES_PAYMENT_URL: http://payment-service:8084
+      SERVICES_TICKET_URL: http://ticket-service:8085
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: eventtun
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?required}
+    depends_on:
+      discovery-service:
+        condition: service_started
+      order-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      user-service:
+        condition: service_started
+      event-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+      ticket-service:
+        condition: service_started
+
+  notification-db:
+    <<: *mariadb
+    environment:
+      MARIADB_DATABASE: notifications_db
+      MARIADB_USER: notificationapp
+      MARIADB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?required}
+      MARIADB_ROOT_PASSWORD: ${SQL_ROOT_PASSWORD:?required}
+    volumes:
+      - notification-data:/var/lib/mysql
+
+  notification-service:
+    build: ./Backend/notification-service
+    ports:
+      - "127.0.0.1:8086:8086"
+    environment:
+      <<: *spring-discovery
+      SPRING_DATASOURCE_URL: jdbc:mariadb://notification-db:3306/notifications_db
+      SPRING_DATASOURCE_USERNAME: notificationapp
+      SPRING_DATASOURCE_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?required}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: eventtun
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?required}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    depends_on:
+      discovery-service:
+        condition: service_started
+      notification-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  keycloak-data:
+  user-data:
+  event-data:
+  order-data:
+  payment-data:
+  ticket-data:
+  rabbit-data:
+  notification-data:
